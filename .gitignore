@@ -1,0 +1,30 @@
+# --- Inputs: EARs contain their owners' proprietary code; never commit them ---
+*.ear
+
+# --- Conversion output (recovered/decompiled code from those EARs) ---
+out*/
+*-src/
+ear2bw-report.txt
+
+# --- Local working/reference material ---
+# Unzipped TIBCO samples and license cross-check copies
+.ref/
+# Downloaded decompiler jar (fetch with: mvn dependency:copy -Dartifact=org.vineflower:vineflower:1.11.1 -DoutputDirectory=tools)
+tools/
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# --- Editors / OS ---
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# --- Claude Code personal settings ---
+.claude/settings.local.json
