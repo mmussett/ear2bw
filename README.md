@@ -16,7 +16,7 @@ A BW6 EAR is a zip that holds one OSGi bundle (`.jar`) per module and an applica
 | `TIBCO.xml` module versions | Set to match each module's `Bundle-Version` |
 | Build-only manifest headers (`Built-By`, `Build-Jdk`, `Archiver-Version`, …) | Removed |
 | `META-INF/maven/**` | Removed (each project keeps its `pom.xml` at its root) |
-| Missing `.project`, `.config`, `build.properties`, `.settings/` | Generated from the standard Studio templates |
+| Missing `.project`, `.config`, `build.properties`, `.settings/` | Generated from the standard Studio templates. A generated `.project` lists the module's dependencies as project references, because Studio only looks in referenced projects for shared resources such as HTTP connectors |
 | EAR `META-INF/` (`TIBCO.xml`, `*.substvar`, pom) | `<app>.application/` project, with module versions in `TIBCO.xml` reset to `.qualifier` |
 | `<parent>` POM referenced but not in the EAR | A minimal parent POM project that lists every module, so the Maven build resolves |
 

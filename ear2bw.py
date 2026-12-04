@@ -310,14 +310,30 @@ M2E_BUILDER = "org.eclipse.m2e.core.maven2Builder"
 M2E_NATURE = "org.eclipse.m2e.core.maven2Nature"
 
 
-def render_project(name: str, builders: list[str], natures: list[str]) -> str:
+def render_project(name: str, builders: list[str], natures: list[str],
+                   references: list[str] | None = None) -> str:
     b = "".join(
         f"\t\t<buildCommand>\n\t\t\t<name>{x}</name>\n\t\t\t<arguments>\n\t\t\t</arguments>\n\t\t</buildCommand>\n"
         for x in builders)
     n = "".join(f"\t\t<nature>{x}</nature>\n" for x in natures)
+    p = "".join(f"\t\t<project>{xml_escape(x)}</project>\n" for x in references or [])
     return ('<?xml version="1.0" encoding="UTF-8"?>\n<projectDescription>\n'
-            f"\t<name>{xml_escape(name)}</name>\n\t<comment></comment>\n\t<projects>\n\t</projects>\n"
+            f"\t<name>{xml_escape(name)}</name>\n\t<comment></comment>\n\t<projects>\n{p}\t</projects>\n"
             f"\t<buildSpec>\n{b}\t</buildSpec>\n\t<natures>\n{n}\t</natures>\n</projectDescription>\n")
+
+
+def module_dependencies(headers: list[list[str]], own_name: str) -> list[str]:
+    """Names of the modules/bundles this module depends on (Require-Capability com.tibco.bw.module
+    and Require-Bundle), in manifest order. Studio records these as Eclipse project references
+    in .project, and only searches referenced projects for shared resources."""
+    names = [name for name, _ in required_modules(headers)]
+    for clause in split_clauses(manifest_get(headers, "Require-Bundle") or ""):
+        names.append(clause.split(";", 1)[0].strip())
+    out: list[str] = []
+    for n in names:
+        if n and n != own_name and n not in out:
+            out.append(n)
+    return out
 
 
 def ensure_project_entries(project_xml: str, builders_first: list[str], builders_last: list[str],
@@ -639,8 +655,12 @@ class Converter:
         natures = list(MODULE_NATURES) + ([JAVA_NATURE] if is_java else []) + ([M2E_NATURE] if has_pom else [])
         if not proj.exists():
             builders = ([JAVA_BUILDER] if is_java else []) + MODULE_BUILDERS + ([M2E_BUILDER] if has_pom else [])
-            write_text(proj, render_project(name, builders, natures))
-            mod.generated.append(".project")
+            # Without project references Studio cannot find shared resources in dependency
+            # modules ("configured with non-existing shared resource", "HttpConnector ... does
+            # not exist in the BusinessWorks Module"), so list every declared dependency.
+            refs = module_dependencies(headers, name)
+            write_text(proj, render_project(name, builders, natures, refs))
+            mod.generated.append(".project" + (f" (references: {', '.join(refs)})" if refs else ""))
         else:
             text = proj.read_text(encoding="utf-8")
             m = re.search(r"<name>([^<]*)</name>", text)
