@@ -109,21 +109,18 @@ if (( ! WINDOWS )); then
     USER_ARGS=(--user "$(id -u):$(id -g)")   # write output files as the calling user
 fi
 
+# Let ear2bw report host paths instead of /ear and /out (display only).
+ENV_ARGS=()
+if (( EAR_SEEN )); then
+    ENV_ARGS+=(-e "EAR2BW_DISPLAY_EAR=$EAR_HOST_DIR/$EAR_NAME")
+    ENV_ARGS+=(-e "EAR2BW_DISPLAY_OUTPUT=${HOST_OUT:-$EAR_HOST_DIR/${EAR_NAME%.*}-src}")
+fi
+
 if [[ "${EAR2BW_REBUILD:-0}" == "1" ]] || ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
     echo "Building $IMAGE from $REPO_DIR ..." >&2
     docker build -t "$IMAGE" "$REPO_DIR" >&2
 fi
 
-set +e
-docker run --rm "${USER_ARGS[@]}" "${MOUNTS[@]}" "$IMAGE" "${ARGS[@]}"
-rc=$?
-set -e
-
-if (( rc == 0 )) && (( EAR_SEEN )); then
-    if [[ -n "$HOST_OUT" ]]; then
-        echo "Host output folder: $HOST_OUT"
-    else
-        echo "Host output folder: $EAR_HOST_DIR/${EAR_NAME%.*}-src"
-    fi
-fi
-exit $rc
+# ${a[@]+"${a[@]}"} expands empty arrays safely under `set -u` on bash 3.2 (macOS).
+exec docker run --rm ${USER_ARGS[@]+"${USER_ARGS[@]}"} ${ENV_ARGS[@]+"${ENV_ARGS[@]}"} \
+    ${MOUNTS[@]+"${MOUNTS[@]}"} "$IMAGE" ${ARGS[@]+"${ARGS[@]}"}

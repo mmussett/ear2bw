@@ -12,7 +12,8 @@ A BW6 EAR is a zip that holds one OSGi bundle (`.jar`) per module and an applica
 |---|---|
 | `<Module>_x.y.z.<timestamp>.jar` | Project folder `<Bundle-SymbolicName>/` |
 | Compiled `.class` files | Decompiled `.java` files in `src/`, with `.classpath` and Java project settings |
-| `Bundle-Version: 2.0.16.202508250847` | `Bundle-Version: 2.0.16.qualifier` |
+| `Bundle-Version: 2.0.16.202508250847` | The design-time version other modules depend on, e.g. `2.0.0.qualifier` (see below) |
+| `TIBCO.xml` module versions | Set to match each module's `Bundle-Version` |
 | Build-only manifest headers (`Built-By`, `Build-Jdk`, `Archiver-Version`, …) | Removed |
 | `META-INF/maven/**` | Removed (each project keeps its `pom.xml` at its root) |
 | Missing `.project`, `.config`, `build.properties`, `.settings/` | Generated from the standard Studio templates |
@@ -20,6 +21,12 @@ A BW6 EAR is a zip that holds one OSGi bundle (`.jar`) per module and an applica
 | `<parent>` POM referenced but not in the EAR | A minimal parent POM project that lists every module, so the Maven build resolves |
 
 Every other file is copied **byte for byte**. Processes, schemas, WSDLs, resources and substvars are not rewritten.
+
+### Module versions
+
+When bw6-maven-plugin builds an EAR, it stamps the pom version (e.g. `2.0.9`) into each module's `Bundle-Version`. Modules still depend on each other by their **design-time** version, which the build leaves untouched in the `Provide-Capability` header (e.g. `version:Version="2.0.0"`). Business Studio checks those dependencies against the project's `Bundle-Version`. If the build version were kept, every module that depends on another would fail with *"Module dependency error … must be imported into the workspace"*.
+
+`ear2bw` therefore restores each module's `Bundle-Version` from its own `Provide-Capability`, sets the module versions in `TIBCO.xml` to match, and leaves `pom.xml` at the build version. It then checks every module-to-module dependency and reports any that won't resolve. One example is a dependency on a shared module that isn't in the EAR, which you'll need to import into the workspace separately.
 
 ### Java decompilation
 
@@ -115,7 +122,7 @@ PowerShell:
 .\scripts\ear2bw-docker.ps1 C:\path\to\MyApp.ear -o ..\out
 ```
 
-When the tool finishes, the script prints the output folder's real host path (`Host output folder: ...`). On Linux and macOS the output files are owned by you, not by root.
+The script passes the real host paths to the tool, so messages and `ear2bw-report.txt` show your folders (for example `C:\path\to\out`) rather than the container's `/ear` and `/out`. On Linux and macOS the output files are owned by you, not by root.
 
 | Environment variable | Effect |
 |---|---|
@@ -146,7 +153,7 @@ scripts/ear2bw-docker.sh MyApp.ear -o out --verify-java \
 
 Or set `TIBCO_HOME` to mount the whole installation at `/tibco` and use container paths such as `--classpath /tibco/bw6_12/...`. A `--classpath` value that doesn't exist on the host is passed through unchanged, so `/tibco/...` paths work. In PowerShell, set `$env:TIBCO_HOME = 'C:\Tibco'` first.
 
-The console output and `ear2bw-report.txt` show container paths (`/ear/...`, `/out`); the script's last line gives the real host location.
+With plain `docker run`, the tool only knows container paths, so its messages show `/work/...`. To show host paths instead, set `-e EAR2BW_DISPLAY_OUTPUT=<host output path>` and `-e EAR2BW_DISPLAY_EAR=<host EAR path>`. These only change what's printed, not where files are read or written.
 
 ## Output
 

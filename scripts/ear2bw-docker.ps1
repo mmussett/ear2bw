@@ -120,15 +120,17 @@ if ($env:EAR2BW_REBUILD -eq '1' -or $LASTEXITCODE -ne 0) {
 $dockerArgs = @('run', '--rm')
 # On Linux/macOS PowerShell, write output files as the calling user.
 if ($IsLinux -or $IsMacOS) { $dockerArgs += @('--user', "$(id -u):$(id -g)") }
+# Let ear2bw report host paths instead of /ear and /out (display only).
+if ($earSeen) {
+    $displayOut = if ($hostOut) { $hostOut } else {
+        Join-Path $earHostDir ([IO.Path]::GetFileNameWithoutExtension($earName) + '-src')
+    }
+    $dockerArgs += @('-e', "EAR2BW_DISPLAY_EAR=$(Join-Path $earHostDir $earName)")
+    $dockerArgs += @('-e', "EAR2BW_DISPLAY_OUTPUT=$displayOut")
+}
 $dockerArgs += $mounts
 $dockerArgs += $image
 $dockerArgs += $toolArgs
 
 docker @dockerArgs
-$rc = $LASTEXITCODE
-
-if ($rc -eq 0 -and $earSeen) {
-    $out = if ($hostOut) { $hostOut } else { Join-Path $earHostDir ([IO.Path]::GetFileNameWithoutExtension($earName) + '-src') }
-    Write-Host "Host output folder: $out"
-}
-exit $rc
+exit $LASTEXITCODE

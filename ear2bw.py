@@ -192,6 +192,36 @@ def format_manifest(headers: list[list[str]]) -> str:
     return "\n".join(out) + "\n"
 
 
+def provided_module_version(headers: list[list[str]], symbolic_name: str) -> str | None:
+    """The module version a BW module advertises to dependants, from its own
+    Provide-Capability: com.tibco.bw.module; name="<sym>"; version:Version="x.y.z"."""
+    for clause in split_clauses(manifest_get(headers, "Provide-Capability") or ""):
+        if not clause.startswith("com.tibco.bw.module"):
+            continue
+        name = re.search(r'\bname\s*=\s*"([^"]+)"', clause)
+        ver = re.search(r'\bversion(?::Version)?\s*=\s*"([^"]+)"', clause)
+        if name and ver and name.group(1) == symbolic_name:
+            parts = (ver.group(1).split(".") + ["0", "0"])[:3]
+            return ".".join(parts)
+    return None
+
+
+def required_modules(headers: list[list[str]]) -> list[tuple[str, str | None]]:
+    """(name, version) for each com.tibco.bw.module requirement in Require-Capability."""
+    out = []
+    for clause in split_clauses(manifest_get(headers, "Require-Capability") or ""):
+        if clause.startswith("com.tibco.bw.module"):
+            name = re.search(r"\(name=([^)]+)\)", clause)
+            ver = re.search(r"\(version=([^)]+)\)", clause)
+            if name:
+                out.append((name.group(1), ver.group(1) if ver else None))
+    return out
+
+
+def base_version(version: str) -> str:
+    return ".".join((version.split(".") + ["0", "0"])[:3])
+
+
 def sourceify_manifest(text: str) -> tuple[str, list[list[str]]]:
     headers = [h for h in parse_manifest(text) if h[0].lower() not in BUILD_ONLY_HEADERS]
     for h in headers:
@@ -379,12 +409,18 @@ class Module:
     decompiled: int = 0
     failed_classes: list[str] = field(default_factory=list)
     generated: list[str] = field(default_factory=list)
+    source_version: str = ""   # Bundle-Version written to the source MANIFEST.MF
+    headers: list = field(default_factory=list)
 
 
 class Converter:
     def __init__(self, args: argparse.Namespace) -> None:
         self.args = args
         self.out: Path = args.output.resolve()
+        # Paths to show the user. When ear2bw runs in a container, the wrapper scripts set
+        # these to the host paths behind the /ear and /out mounts; they only affect messages.
+        self.display_out = os.environ.get("EAR2BW_DISPLAY_OUTPUT") or str(self.out)
+        self.display_ear = os.environ.get("EAR2BW_DISPLAY_EAR") or str(args.ear.resolve())
         self.report = Report()
         self.modules: list[Module] = []
 
@@ -393,10 +429,10 @@ class Converter:
     def run(self) -> int:
         ear_path: Path = self.args.ear.resolve()
         if not zipfile.is_zipfile(ear_path):
-            print(f"error: {ear_path} is not a zip/EAR file", file=sys.stderr)
+            print(f"error: {self.display_ear} is not a zip/EAR file", file=sys.stderr)
             return 2
         if self.out.exists() and any(self.out.iterdir()) and not self.args.force:
-            print(f"error: output directory {self.out} is not empty (use --force to write into it)",
+            print(f"error: output directory {self.display_out} is not empty (use --force to write into it)",
                   file=sys.stderr)
             return 2
         self.out.mkdir(parents=True, exist_ok=True)
@@ -416,15 +452,16 @@ class Converter:
                     self.report.warn(f"EAR entry {name} is not a module and was not converted")
             app_dir = self._convert_application(ear)
 
+        self._check_module_dependencies()
         self._generate_parent_poms()
         if self.args.verify_java:
             self._verify_java()
         self._write_report(ear_path, app_dir)
         print()
         print(f"Done. Import into Business Studio with File > Import > General > "
-              f"Existing Studio Projects into Workspace, root directory: {self.out}")
+              f"Existing Studio Projects into Workspace, root directory: {self.display_out}")
         if self.report.warnings:
-            print(f"{len(self.report.warnings)} warning(s); see {self.out / (TOOL + '-report.txt')}")
+            print(f"{len(self.report.warnings)} warning(s); see {TOOL}-report.txt in {self.display_out}")
         return 0
 
     # ---- decompiler --------------------------------------------------------------------
@@ -485,6 +522,20 @@ class Converter:
                 target.write_bytes(payload)
 
         new_mf, headers = sourceify_manifest(mf_text)
+        # bw6-maven-plugin stamps the pom version into Bundle-Version at build time, but the
+        # module's Provide-Capability keeps the design-time version that dependants require
+        # (Studio matches Require-Capability filters against the project's Bundle-Version).
+        provided = provided_module_version(headers, sym)
+        bundle = manifest_get(headers, "Bundle-Version") or ""
+        if provided and provided != base_version(bundle):
+            for h in headers:
+                if h[0].lower() == "bundle-version":
+                    h[1] = f"{provided}.qualifier"
+            new_mf = format_manifest(headers)
+            self.report.info(f"  Bundle-Version {bundle} -> {provided}.qualifier "
+                             f"(design-time version from Provide-Capability; pom.xml keeps the build version)")
+        mod.source_version = manifest_get(headers, "Bundle-Version") or ""
+        mod.headers = headers
         write_text(pdir / "META-INF" / "MANIFEST.MF", new_mf)
 
         if class_entries:
@@ -715,10 +766,7 @@ class Converter:
                 continue
             data = ear.read(info)
             if name == "META-INF/TIBCO.xml":
-                text = data.decode("utf-8", "replace")
-                text = re.sub(r"(<packaging:technologyVersion>\s*)(\d+\.\d+\.\d+)\.\d{8,}(\s*</packaging:technologyVersion>)",
-                              r"\1\2.qualifier\3", text)
-                data = text.encode("utf-8")
+                data = self._sourceify_tibco_xml(data.decode("utf-8", "replace")).encode("utf-8")
             (adir / name).parent.mkdir(parents=True, exist_ok=True)
             (adir / name).write_bytes(data)
 
@@ -751,6 +799,42 @@ class Converter:
                 if s not in have:
                     self.report.warn(f"TIBCO.xml lists module {s} but the EAR has no JAR for it")
         return adir
+
+    def _sourceify_tibco_xml(self, text: str) -> str:
+        """Set each module's technologyVersion to the Bundle-Version written for that module
+        (build timestamps become .qualifier; versions restored from Provide-Capability apply)."""
+        by_name = {m.symbolic_name: m for m in self.modules}
+
+        def fix(block_match: re.Match) -> str:
+            block = block_match.group(0)
+            sn = re.search(r"<packaging:symbolicName>\s*([^<\s]+)\s*</packaging:symbolicName>", block)
+            mod = by_name.get(sn.group(1)) if sn else None
+
+            def repl(v: re.Match) -> str:
+                new = mod.source_version if mod and mod.source_version else to_qualifier(v.group(2))
+                return v.group(1) + new + v.group(3)
+            return re.sub(r"(<packaging:technologyVersion>\s*)([^<\s]+)(\s*</packaging:technologyVersion>)",
+                          repl, block)
+
+        return re.sub(r"<packaging:module>.*?</packaging:module>", fix, text, flags=re.S)
+
+    def _check_module_dependencies(self) -> None:
+        """Warn about module dependencies Business Studio will not be able to resolve."""
+        versions = {m.symbolic_name: base_version(m.source_version) for m in self.modules}
+        problems = 0
+        for mod in self.modules:
+            for name, wanted in required_modules(mod.headers):
+                have = versions.get(name)
+                if have is None:
+                    self.report.warn(f"{mod.symbolic_name} requires module {name} {wanted or ''} which is not "
+                                     f"in the EAR; import that project into the Studio workspace as well")
+                    problems += 1
+                elif wanted and base_version(wanted) != have:
+                    self.report.warn(f"{mod.symbolic_name} requires {name} version {wanted}, but its "
+                                     f"Bundle-Version is {have}; Studio will report a module dependency error")
+                    problems += 1
+        if not problems:
+            self.report.info("\n[dependencies] all module dependencies resolve within the converted projects")
 
     # ---- Maven parent ------------------------------------------------------------------
 
@@ -840,7 +924,8 @@ class Converter:
     # ---- report ------------------------------------------------------------------------
 
     def _write_report(self, ear_path: Path, app_dir: Path) -> None:
-        lines = [f"{TOOL} conversion report", f"source EAR: {ear_path}", f"output:     {self.out}", ""]
+        lines = [f"{TOOL} conversion report", f"source EAR: {self.display_ear}",
+                 f"output:     {self.display_out}", ""]
         lines += self.report.lines
         if self.report.warnings:
             lines += ["", "WARNINGS"] + [f"- {w}" for w in self.report.warnings]

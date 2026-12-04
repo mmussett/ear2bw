@@ -22,7 +22,9 @@ The script refuses to write into a non-empty output folder unless you pass `--fo
 
 The script changes only the following. All other files are copied byte-for-byte, and keeping it that way is a design goal:
 - `MANIFEST.MF`: build-only headers (Built-By, Build-Jdk, …) are removed, `Bundle-Version x.y.z.<timestamp>` becomes `x.y.z.qualifier`, and list headers are rewritten one clause per line (the Studio style). Lines are wrapped only above 500 bytes, to stay under java.util.jar.Manifest's 512-byte line limit.
-- `TIBCO.xml`: `technologyVersion` timestamps become `.qualifier`.
+- `Bundle-Version` is restored to the design-time version from the module's own `Provide-Capability: com.tibco.bw.module; name="<sym>"; version:Version="x.y.z"`. bw6-maven-plugin stamps the pom version into `Bundle-Version` at build time, but `Require-Capability` filters in dependent modules use the `Provide-Capability` version, and Studio matches them against `Bundle-Version`. Getting this wrong causes "Module dependency error" in Studio. Modules that don't provide a capability (application modules) keep the pom version with `.qualifier`. `pom.xml` is never changed.
+- `TIBCO.xml`: each module's `technologyVersion` is set to that module's final `Bundle-Version`.
+- After conversion, `_check_module_dependencies` warns about any module dependency that won't resolve within the output.
 - `META-INF/maven/**` is dropped. The application pom is moved from `META-INF/maven/**` to the root of the application project.
 - Java: the script finds each class's package root by reading `this_class` from the constant pool, so it doesn't depend on where the class sat in the jar. Sources are decompiled into `src/`, package resources move to `src/`, and `.class` files are removed. `build.properties` gets `source.. = src/` / `output.. = target/classes/` (matching bw6-maven-plugin poms), and the script adds `.classpath` and `org.eclipse.jdt.core.prefs` if they are missing.
 - Missing `.project`, `.config` (special folders, plus `Policies`/`Tests` when those folders exist), `.settings/org.eclipse.pde.core.prefs` and `build.properties` are generated. The templates come from the TIBCO sample projects shipped in `<TIBCO_HOME>/bw/<ver>/samples` (zipped Studio projects); compare against those when changing templates.
@@ -36,7 +38,7 @@ The script changes only the following. All other files are copied byte-for-byte,
 - `--classpath`/`--decompiler` paths that exist on the host are mounted read-only at `/mnt/roN`; other values pass through unchanged, so `/tibco/...` works;
 - `TIBCO_HOME` is mounted at `/tibco`, read-only.
 
-If you add a path-taking option to `ear2bw.py`, update both wrappers' argument loops. The `.sh` wrapper handles Git Bash (`MSYS_NO_PATHCONV`, `pwd -W`, backslashes) and passes `--user` only on Linux and macOS. Both wrappers print the host output path when the run finishes. `.gitattributes` keeps `*.sh` and `Dockerfile` LF-terminated.
+If you add a path-taking option to `ear2bw.py`, update both wrappers' argument loops. The `.sh` wrapper handles Git Bash (`MSYS_NO_PATHCONV`, `pwd -W`, backslashes) and passes `--user` only on Linux and macOS. The wrappers also set `EAR2BW_DISPLAY_EAR` and `EAR2BW_DISPLAY_OUTPUT` to the host paths. `ear2bw.py` uses those only for the paths it prints (messages, errors, the report header); real file access always uses the container paths. The `.sh` wrapper expands arrays with `${a[@]+"${a[@]}"}` because macOS bash 3.2 treats an empty array as unbound under `set -u`. `.gitattributes` keeps `*.sh` and `Dockerfile` LF-terminated.
 
 ### Verifying a change
 
