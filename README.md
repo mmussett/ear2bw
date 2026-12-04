@@ -35,6 +35,8 @@ If a method can't be decompiled cleanly, the report says which file it's in. Vin
 
 ## Requirements
 
+If you have Docker, you don't need any of the following: see [Running with Docker](#running-with-docker).
+
 - **Python 3.9+**, standard library only.
 - **Java 17+** to run the decompiler (Vineflower 1.10 and later need it). A JDK is needed if you use `--verify-java`.
 - **Vineflower jar.** The tool looks for `tools/vineflower*.jar` next to `ear2bw.py`. To fetch it:
@@ -86,6 +88,65 @@ python ear2bw.py MyApp.ear -o out --verify-java \
 ```
 
 These paths are examples from a BW 6.12 install; adjust them for yours. Studio doesn't need this because it resolves these packages itself through the module's `Import-Package` header.
+
+## Running with Docker
+
+The Docker image bundles everything the tool needs: Python 3, a JDK 17 (`java` for the decompiler, `javac` for `--verify-java`) and Vineflower 1.11.1. The image build downloads Vineflower from Maven Central and checks it against a pinned SHA-256, so the build fails if the jar has been tampered with.
+
+### With the wrapper scripts (recommended)
+
+The scripts in `scripts/` take the same arguments as `ear2bw.py` and build the image the first time you run them. Paths can be absolute or relative to your current folder, and can be anywhere on disk. The script mounts each one into the container for you:
+
+| Host path | Mounted at | Access |
+|---|---|---|
+| Folder that contains the EAR | `/ear` | read-write (the default output, `<ear name>-src`, goes next to the EAR) |
+| Output folder (`-o`) | `/out` | read-write; created on the host before the container starts |
+| `--classpath` / `--decompiler` paths that exist on the host | `/mnt/ro1`, `/mnt/ro2`, … | read-only |
+
+Linux, macOS or Git Bash on Windows:
+
+```bash
+scripts/ear2bw-docker.sh /path/to/MyApp.ear -o /path/to/out
+```
+
+PowerShell:
+
+```powershell
+.\scripts\ear2bw-docker.ps1 C:\path\to\MyApp.ear -o ..\out
+```
+
+When the tool finishes, the script prints the output folder's real host path (`Host output folder: ...`). On Linux and macOS the output files are owned by you, not by root.
+
+| Environment variable | Effect |
+|---|---|
+| `EAR2BW_IMAGE` | Image to use (default `ear2bw:latest`). |
+| `EAR2BW_REBUILD=1` | Rebuild the image before running, e.g. after updating `ear2bw.py`. |
+| `TIBCO_HOME` | A TIBCO installation folder to mount read-only at `/tibco` in the container, for `--verify-java`. |
+
+### With plain Docker
+
+Without the scripts, you mount folders yourself, and every path you pass must be the path **inside the container**:
+
+```bash
+docker build -t ear2bw .
+docker run --rm -v "$PWD:/work" --user "$(id -u):$(id -g)" ear2bw MyApp.ear -o out
+```
+
+Here the image's working directory is `/work`, so `MyApp.ear` and `out` are relative to the folder you mounted. On Windows (PowerShell), use `-v "${PWD}:/work"` and leave out `--user`. Run the image with no arguments to print the help.
+
+### Verifying the Java inside the container
+
+The TIBCO runtime jars that `--verify-java` needs are not in the image. With the wrapper scripts, give their host paths and the script mounts them read-only:
+
+```bash
+scripts/ear2bw-docker.sh MyApp.ear -o out --verify-java \
+  --classpath "C:/Tibco/bw6_12/bw/6.12/system/hotfix/shared/com.tibco.tpcl.org.eclipse.jetty948_9.4.1501.014/lib/slf4j-api-2.0.16.jar" \
+  --classpath "C:/Tibco/bw6_12/bw/6.12/maven/tibcrypt/com.tibco.security.tibcrypt.eclipse-2.19.400.001.jar"
+```
+
+Or set `TIBCO_HOME` to mount the whole installation at `/tibco` and use container paths such as `--classpath /tibco/bw6_12/...`. A `--classpath` value that doesn't exist on the host is passed through unchanged, so `/tibco/...` paths work. In PowerShell, set `$env:TIBCO_HOME = 'C:\Tibco'` first.
+
+The console output and `ear2bw-report.txt` show container paths (`/ear/...`, `/out`); the script's last line gives the real host location.
 
 ## Output
 

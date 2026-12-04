@@ -1,0 +1,6 @@
+# Shell scripts and the Dockerfile must keep LF endings, even on Windows checkouts
+# with core.autocrlf=true; a CRLF bash script fails with "$'\r': command not found".
+*.sh        text eol=lf
+Dockerfile  text eol=lf
+*.py        text eol=lf
+*.ps1       text eol=crlf

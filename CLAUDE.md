@@ -28,6 +28,16 @@ The script changes only the following. All other files are copied byte-for-byte,
 - Missing `.project`, `.config` (special folders, plus `Policies`/`Tests` when those folders exist), `.settings/org.eclipse.pde.core.prefs` and `build.properties` are generated. The templates come from the TIBCO sample projects shipped in `<TIBCO_HOME>/bw/<ver>/samples` (zipped Studio projects); compare against those when changing templates.
 - If a pom's `<parent>` `relativePath` points at a project that isn't in the EAR, the script builds a minimal aggregator parent POM project.
 
+### Docker
+
+`Dockerfile` (base `eclipse-temurin:17-jdk-noble` plus `python3`) downloads Vineflower from Maven Central and checks it against `VINEFLOWER_SHA256`. If you bump `VINEFLOWER_VERSION`, update that hash too. `.dockerignore` is an allow-list: only `ear2bw.py`, `LICENSE` and `NOTICE` go into the build context, so EARs never end up in an image. `scripts/ear2bw-docker.{sh,ps1}` build the image if it's missing (`EAR2BW_REBUILD=1` forces a rebuild after changing `ear2bw.py`). They parse ear2bw's arguments and rewrite host paths into container paths:
+- the EAR's folder is bind-mounted at `/ear`, read-write, because the default output `<ear>-src` goes next to the EAR;
+- `-o` is created on the host and then mounted at `/out`;
+- `--classpath`/`--decompiler` paths that exist on the host are mounted read-only at `/mnt/roN`; other values pass through unchanged, so `/tibco/...` works;
+- `TIBCO_HOME` is mounted at `/tibco`, read-only.
+
+If you add a path-taking option to `ear2bw.py`, update both wrappers' argument loops. The `.sh` wrapper handles Git Bash (`MSYS_NO_PATHCONV`, `pwd -W`, backslashes) and passes `--user` only on Linux and macOS. Both wrappers print the host output path when the run finishes. `.gitattributes` keeps `*.sh` and `Dockerfile` LF-terminated.
+
 ### Verifying a change
 
 There is no test suite. After changing the script, convert a real EAR into a fresh folder and check that:

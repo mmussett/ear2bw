@@ -1,0 +1,6 @@
+# Only ear2bw.py, LICENSE and NOTICE are needed in the build context.
+# Keep EARs, recovered code and local notes out of images.
+*
+!ear2bw.py
+!LICENSE
+!NOTICE
